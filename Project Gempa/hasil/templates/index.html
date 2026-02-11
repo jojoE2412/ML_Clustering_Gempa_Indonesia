@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <title>Clustering Gempa</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<header class="hero">
+    <div class="hero-inner">
+        <div class="hero-badge">Clustering Gempa Indonesia</div>
+        <h1>Analisis Pola Gempa di Indonesia</h1>
+        <p>
+            Sistem edukatif berbasis machine learning untuk mengelompokkan karakteristik
+            gempa Indonesia berdasarkan pola data historis.
+        </p>
+    </div>
+</header>
+
+<div class="page">
+    <div class="grid">
+        <aside class="left">
+            <section class="panel input-panel">
+                <h2>Input Data Gempa</h2>
+                <form method="post" class="form">
+                    <label>Latitude</label>
+                    <input type="number" step="any" name="latitude" required min="-11.2314" max="5.9994">
+                    <small>Rentang data: -11.23 s/d 5.99</small>
+
+                    <label>Longitude</label>
+                    <input type="number" step="any" name="longitude" required min="95.0024" max="140.9983">
+                    <small>Rentang data: 95.00 s/d 140.99</small>
+
+                    <label>Magnitude</label>
+                    <input type="number" step="any" name="magnitude" required min="0.19" max="7.90">
+                    <small>Rentang data: 0.19 s/d 7.90</small>
+
+                    <label>Depth (km)</label>
+                    <input type="number" step="any" name="depth" required min="0" max="750">
+                    <small>Rentang data: 0 s/d 750 km</small>
+
+                    <button type="submit">Prediksi</button>
+                </form>
+            </section>
+
+            <section class="panel cluster-panel">
+                <h2>Kategori Cluster</h2>
+                <div class="cluster-grid">
+                    {% for cid, name in cluster_names.items() %}
+                        <div class="cluster-card cluster-{{ cid }}">
+                            <div class="cluster-title">Cluster {{ cid }}</div>
+                            <div class="cluster-name">{{ name }}</div>
+                            <div class="cluster-desc">{{ cluster_desc[cid] }}</div>
+                            <div class="cluster-meta">Jumlah data: {{ cluster_counts.get(cid, 0) }}</div>
+                            <div class="cluster-meta">
+                                Interpretasi: Pola cluster dibentuk dari kombinasi lokasi, magnitudo, dan kedalaman.
+                            </div>
+                        </div>
+                    {% endfor %}
+                </div>
+            </section>
+        </aside>
+
+        <main class="right">
+            {% if cluster is not none %}
+            <section class="panel result cluster-{{ cluster }} result-panel">
+                <div class="panel-header">
+                    <h2>Hasil Analisis</h2>
+                    <span class="pill">Cluster {{ cluster }}</span>
+                </div>
+
+                <div class="result-grid">
+                    <div class="result-block">
+                        <h3>Input Gempa</h3>
+                        <dl class="kv">
+                            <div><dt>Latitude</dt><dd>{{ request.form.latitude }}</dd></div>
+                            <div><dt>Longitude</dt><dd>{{ request.form.longitude }}</dd></div>
+                            <div><dt>Magnitudo</dt><dd>{{ request.form.magnitude }}</dd></div>
+                            <div><dt>Kedalaman</dt><dd>{{ request.form.depth }} km</dd></div>
+                        </dl>
+                        <div class="result-meta">
+                            <div><span>Kategori Kedalaman</span><b>{{ depth_label }}</b></div>
+                        </div>
+                        <p class="note">
+                            Kategori kedalaman dihitung dengan aturan sederhana (rule-based),
+                            terpisah dari hasil cluster ML.
+                        </p>
+                        <div class="result-meta">
+                            <div><span>Tingkat Keyakinan Model</span><b>{{ confidence }}</b></div>
+                        </div>
+                        {% if confidence_distance is not none %}
+                        <div class="result-meta">
+                            <div><span>Jarak ke Centroid (scaled)</span><b>{{ "%.3f"|format(confidence_distance) }}</b></div>
+                        </div>
+                        {% if global_stats and global_stats.get('dist_p90') %}
+                        <div class="result-meta">
+                            <div><span>Ambang P90</span><b>{{ global_stats.get('dist_p90') }}</b></div>
+                            <div>
+                                <span>Status Stabilitas</span>
+                                {% if confidence_distance > global_stats.get('dist_p90') %}
+                                    <b class="badge warn">Perbatasan</b>
+                                {% else %}
+                                    <b class="badge ok">Stabil</b>
+                                {% endif %}
+                            </div>
+                        </div>
+                        {% endif %}
+                        <p class="note">
+                            Penjelasan centroid: model KMeans mengelompokkan data berdasarkan jarak ke
+                            <b>titik pusat cluster (centroid)</b>. Batas “cukup jauh” dihitung dari data (P90).
+                            Jika jarak Anda melewati batas itu, hasil **lebih sensitif** terhadap perubahan kecil,
+                            sehingga input yang mirip *bisa* berpindah cluster (tidak selalu).
+                        </p>
+                        {% if global_stats and global_stats.get('dist_p90') and confidence_distance > global_stats.get('dist_p90') %}
+                        <p class="note">
+                            ⚠️ Hasil ini dekat batas cluster. Input yang mirip bisa masuk cluster berbeda.
+                        </p>
+                        {% elif confidence_distance > 2 %}
+                        <p class="note">
+                            ⚠️ Hasil ini dekat batas cluster (rule 2.0). Input yang mirip bisa masuk cluster berbeda.
+                        </p>
+                        {% endif %}
+                        {% endif %}
+                    </div>
+                    <div class="result-block">
+                        <h3>Interpretasi</h3>
+                        <p>{{ explanation }}</p>
+                        {% if cluster_summary %}
+                        <p class="tight"><b>Penjelasan Cluster:</b></p>
+                        <p class="tight">{{ cluster_summary.summary }}</p>
+                        <p class="tight">{{ cluster_summary.stats }}</p>
+                        <p class="tight">{{ cluster_summary.meaning }}</p>
+                        {% elif summary_error %}
+                        <p class="note">Ringkasan cluster belum tersedia: {{ summary_error }}</p>
+                        {% endif %}
+                        {% if cluster_stats and cluster_stats.get('magnitude') and cluster_stats.get('depth') %}
+                        {% set mag_mean = cluster_stats['magnitude']['mean'][cluster] %}
+                        {% set depth_mean = cluster_stats['depth']['mean'][cluster] %}
+                        {% set gmag = global_stats.get('magnitude_mean') %}
+                        {% set gdepth = global_stats.get('depth_mean') %}
+                        <div class="stat-card">
+                            <div class="stat-title">Ringkasan Statistik Cluster</div>
+                            <div class="stat-row">
+                                <span>Rata-rata magnitudo</span>
+                                <b>{{ mag_mean | default('-') }}</b>
+                                {% if gmag is not none %}
+                                <em>(
+                                    {% if (mag_mean - gmag)|abs <= 0.05 %}
+                                        sekitar sama dengan {{ gmag }}
+                                    {% elif mag_mean > gmag %}
+                                        lebih tinggi dari {{ gmag }}
+                                    {% else %}
+                                        lebih rendah dari {{ gmag }}
+                                    {% endif %}
+                                )</em>
+                                {% endif %}
+                            </div>
+                            <div class="stat-row">
+                                <span>Rata-rata kedalaman</span>
+                                <b>{{ depth_mean | default('-') }} km</b>
+                                {% if gdepth is not none %}
+                                <em>(
+                                    {% if (depth_mean - gdepth)|abs <= 1.0 %}
+                                        sekitar sama dengan {{ gdepth }} km
+                                    {% elif depth_mean > gdepth %}
+                                        lebih dalam dari {{ gdepth }} km
+                                    {% else %}
+                                        lebih dangkal dari {{ gdepth }} km
+                                    {% endif %}
+                                )</em>
+                                {% endif %}
+                            </div>
+                            <div class="stat-row">
+                                <span>Median mag/kedalaman</span>
+                                <b>{{ cluster_stats['magnitude']['median'][cluster] | default('-') }} /
+                                    {{ cluster_stats['depth']['median'][cluster] | default('-') }} km</b>
+                            </div>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <p class="note">
+                    Cluster merupakan hasil pengelompokan statistik menggunakan machine learning
+                    berdasarkan pola data gempa historis, bukan klasifikasi resmi dari BMKG.
+                </p>
+            </section>
+            {% else %}
+            <section class="panel result result-panel">
+                <div class="panel-header">
+                    <h2>Hasil Analisis</h2>
+                    <span class="pill">Belum Ada Input</span>
+                </div>
+                <p class="note">
+                    Masukkan data gempa di panel kiri untuk melihat hasil cluster,
+                    interpretasi, dan tingkat keyakinan model.
+                </p>
+            </section>
+            {% endif %}
+
+            {% if pca_plot %}
+            <section class="panel pca-panel">
+                <div class="panel-header">
+                    <h2>Visualisasi PCA</h2>
+                    <span class="pill">Titik X = Input</span>
+                </div>
+                <p class="note">
+                    Titik hitam (X) menunjukkan posisi gempa yang Anda input dibandingkan
+                    dengan data gempa historis Indonesia.
+                </p>
+                <img src="{{ url_for('static', filename='pca_plot.png') }}" width="100%">
+            </section>
+            {% endif %}
+
+        </main>
+    </div>
+
+    {% if location_plot %}
+    <section class="panel wide">
+        <div class="panel-header">
+            <h2>Lokasi Input (Lat/Long)</h2>
+            <span class="pill">Peta Titik</span>
+        </div>
+        <p class="note">
+            Titik merah menunjukkan lokasi input Anda pada rentang lat/long Indonesia.
+        </p>
+        {% if not has_province_labels %}
+        <p class="note">
+            Label provinsi belum tersedia. Tambahkan file
+            <code>hasil/data/indonesia_provinces.geojson</code> untuk menampilkan label.
+        </p>
+        {% endif %}
+        <img src="{{ url_for('static', filename='location_plot.png') }}" width="100%">
+    </section>
+    {% endif %}
+
+    <footer class="footer">
+        <p>
+            Sistem ini bersifat edukatif dan berbasis machine learning.
+            Tidak digunakan sebagai sistem peringatan dini resmi.
+            Tingkat keyakinan bersifat indikatif berdasarkan jarak ke pusat cluster.
+        </p>
+    </footer>
+</div>
+
+</body>
+</html>
